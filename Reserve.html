@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Meeting Room Calendar (Eng/Thai)</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --danger: #ef4444;
+            --success: #22c55e;
+            --bg: #f8fafc;
+            --locked: #64748b;
+        }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg); padding: 20px; color: #1e293b; }
+        .container { max-width: 950px; margin: auto; background: white; padding: 30px; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        
+        h1 { text-align: center; color: var(--primary); margin-bottom: 5px; }
+        .calendar-header { 
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center; 
+            margin: 20px 0; 
+            padding: 10px;
+            background: #f1f5f9;
+            border-radius: 10px;
+        }
+        .month-title { text-align: center; }
+        .month-title h2 { margin: 0; color: #1e293b; font-size: 1.2rem; }
+        .month-title p { margin: 0; color: #64748b; font-size: 0.9rem; text-transform: uppercase; }
+        
+        /* Form Styling */
+        .form-box { background: #f8fafc; border: 1px solid #e2e8f0; padding: 20px; border-radius: 12px; margin-bottom: 30px; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: 600; font-size: 13px; color: #475569; }
+        input { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+        .btn-book { width: 100%; background: var(--primary); color: white; border: none; padding: 12px; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 15px; transition: 0.3s; }
+        .btn-book:hover { background: #4f46e5; }
+
+        /* Calendar Styling */
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; background: #e2e8f0; border: 1px solid #e2e8f0; }
+        .day-name { text-align: center; font-weight: bold; padding: 10px; background: #f8fafc; color: #64748b; font-size: 13px; }
+        .day { min-height: 110px; padding: 8px; position: relative; background: #fff; transition: 0.2s; }
+        .day:hover { background: #fdfdfd; }
+        .day.other-month { background: #f1f5f9; color: #cbd5e1; }
+        .day-num { font-weight: bold; margin-bottom: 8px; font-size: 14px; }
+        
+        /* Badge Styling */
+        .badge { font-size: 10.5px; padding: 3px 6px; border-radius: 4px; margin-bottom: 4px; color: white; display: block; line-height: 1.4; }
+        .badge-fixed { background: var(--locked); border-left: 3px solid #334155; } 
+        .badge-user { background: var(--primary); cursor: pointer; border-left: 3px solid #312e81; }
+        .badge-user:hover { opacity: 0.8; }
+        
+        .nav-btn { background: white; border: 1px solid #cbd5e1; padding: 5px 15px; border-radius: 6px; cursor: pointer; font-weight: bold; }
+        .nav-btn:hover { background: #f1f5f9; }
+        .error-msg { color: var(--danger); font-size: 13px; margin-top: 10px; display: none; font-weight: bold; text-align: center; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Main Meeting Room</h1>
+    <p style="text-align:center; color: #64748b;">Booking System & Schedule Management</p>
+
+    <div class="form-box">
+        <div class="grid">
+            <div class="form-group">
+                <label>ชื่อผู้จอง (Name)</label>
+                <input type="text" id="username" placeholder="Your Name">
+            </div>
+            <div class="form-group">
+                <label>วันที่ (Date)</label>
+                <input type="date" id="date">
+            </div>
+            <div class="form-group">
+                <label>เวลาเริ่ม (Start)</label>
+                <input type="time" id="startTime">
+            </div>
+            <div class="form-group">
+                <label>ระยะเวลา/ชม. (Duration)</label>
+                <input type="number" id="duration" min="0.5" step="0.5" value="1">
+            </div>
+        </div>
+        <div id="errorDisplay" class="error-msg">❌ ช่วงเวลานี้มีการจองหรือเป็นเวลาประชุมหลักแล้ว (Conflict detected)</div>
+        <button class="btn-book" onclick="processBooking()">ยืนยันการจอง (Confirm Booking)</button>
+    </div>
+
+    <div class="calendar-header">
+        <button class="nav-btn" onclick="changeMonth(-1)">Prev</button>
+        <div class="month-title" id="monthDisplay">
+            </div>
+        <button class="nav-btn" onclick="changeMonth(1)">Next</button>
+    </div>
+
+    <div class="calendar-grid" id="calendarGrid">
+        </div>
+</div>
+
+<script>
+    let db = JSON.parse(localStorage.getItem('single_room_db')) || [];
+    let currentDate = new Date();
+
+    // ล็อคเวลาประชุมประจำ
+    const FIXED_MEETINGS = [
+        { name: "DOR Meeting", days: [1,2,3,4,5], start: "08:00", end: "09:30" }, 
+        { name: "Weekly Meeting", days: [2], start: "13:00", end: "17:00" }
+    ];
+
+    function calculateEndTime(start, dur) {
+        let [h, m] = start.split(':').map(Number);
+        let totalMins = h * 60 + m + (dur * 60);
+        return `${String(Math.floor(totalMins/60)%24).padStart(2,'0')}:${String(totalMins%60).padStart(2,'0')}`;
+    }
+
+    function isOverlapping(newDate, newStart, newEnd) {
+        const d = new Date(newDate);
+        const dayOfWeek = d.getDay();
+
+        // 1. เช็คเวลาที่ระบบล็อค (Fixed)
+        const isFixedOverlap = FIXED_MEETINGS.some(m => {
+            if (m.days.includes(dayOfWeek)) {
+                return (newStart < m.end && newEnd > m.start);
+            }
+            return false;
+        });
+        if (isFixedOverlap) return true;
+
+        // 2. เช็คเวลาที่ User จอง (DB)
+        return db.some(booking => {
+            if (booking.date !== newDate) return false;
+            return (newStart < booking.endTime && newEnd > booking.startTime);
+        });
+    }
+
+    function processBooking() {
+        const name = document.getElementById('username').value;
+        const date = document.getElementById('date').value;
+        const start = document.getElementById('startTime').value;
+        const dur = parseFloat(document.getElementById('duration').value);
+        const errorDisplay = document.getElementById('errorDisplay');
+
+        if (!name || !date || !start || !dur) { alert("กรุณากรอกข้อมูลให้ครบ / Please fill all fields"); return; }
+
+        const end = calculateEndTime(start, dur);
+
+        if (isOverlapping(date, start, end)) {
+            errorDisplay.style.display = 'block';
+            return;
+        }
+
+        errorDisplay.style.display = 'none';
+        db.push({ username: name, date, startTime: start, endTime: end });
+        saveAndRender();
+        document.getElementById('username').value = '';
+    }
+
+    function deleteBooking(index) {
+        if (confirm("ยกเลิกการจองนี้ใช่หรือไม่? (Cancel this booking?)")) {
+            db.splice(index, 1);
+            saveAndRender();
+        }
+    }
+
+    function saveAndRender() {
+        localStorage.setItem('single_room_db', JSON.stringify(db));
+        renderCalendar();
+    }
+
+    function changeMonth(val) {
+        currentDate.setMonth(currentDate.getMonth() + val);
+        renderCalendar();
+    }
+
+    function renderCalendar() {
+        const grid = document.getElementById('calendarGrid');
+        const monthDisplay = document.getElementById('monthDisplay');
+        grid.innerHTML = '';
+
+        const year = currentDate.getFullYear();
+        const month = currentDate.getMonth();
+        
+        // แสดงชื่อเดือน 2 ภาษา
+        const thMonth = new Intl.DateTimeFormat('th-TH', { month: 'long', year: 'numeric' }).format(currentDate);
+        const enMonth = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(currentDate);
+        monthDisplay.innerHTML = `<h2>${thMonth}</h2><p>${enMonth}</p>`;
+
+        // ชื่อวันภาษาอังกฤษ
+        ['SUN','MON','TUE','WED','THU','FRI','SAT'].forEach(d => {
+            grid.innerHTML += `<div class="day-name">${d}</div>`;
+        });
+
+        const firstDay = new Date(year, month, 1).getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const prevMonthLastDay = new Date(year, month, 0).getDate();
+
+        // ช่องว่างเดือนก่อนหน้า
+        for (let i = firstDay; i > 0; i--) {
+            grid.innerHTML += `<div class="day other-month"><div class="day-num">${prevMonthLastDay - i + 1}</div></div>`;
+        }
+
+        // สร้างวันที่ปัจจุบัน
+        for (let i = 1; i <= daysInMonth; i++) {
+            const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
+            const dayOfWeek = new Date(dateStr).getDay();
+            
+            let html = `<div class="day"><div class="day-num">${i}</div>`;
+
+            // แสดงรายการล็อค
+            FIXED_MEETINGS.forEach(m => {
+                if (m.days.includes(dayOfWeek)) {
+                    html += `<span class="badge badge-fixed"><b>${m.start}-${m.end}</b><br>${m.name}</span>`;
+                }
+            });
+
+            // แสดงรายการจอง
+            db.forEach((booking, idx) => {
+                if (booking.date === dateStr) {
+                    html += `<span class="badge badge-user" onclick="deleteBooking(${idx})"><b>${booking.startTime}</b> ${booking.username}</span>`;
+                }
+            });
+
+            html += `</div>`;
+            grid.innerHTML += html;
+        }
+
+        // เติมช่องว่างเดือนถัดไปให้เต็มตาราง (6 แถว)
+        const totalSlots = 42; 
+        const currentSlots = firstDay + daysInMonth;
+        for (let i = 1; i <= (totalSlots - currentSlots); i++) {
+            grid.innerHTML += `<div class="day other-month"><div class="day-num">${i}</div></div>`;
+        }
+    }
+
+    renderCalendar();
+</script>
+
+</body>
+</html>
